@@ -70,8 +70,8 @@ jobs:
           Move-Item "$scriptsPath\thumbfast.lua" "$scriptsPath\.ignore\" -Force -EA SilentlyContinue
 
           # 2) 安装桥接层：脚本名必须为 thumbfast，uosc/ModernZ 通过它转发到 thumb_engine
-          #    （本仓库 .github/thumbfast.lua，按官方 thumb_engine 文档实现）
-          Copy-Item ".github\thumbfast.lua" "$scriptsPath\thumbfast.lua" -Force
+          #    （本仓库根目录 thumbfast.lua，按官方 thumb_engine 文档实现）
+          Copy-Item "thumbfast.lua" "$scriptsPath\thumbfast.lua" -Force
 
           # 3) thumb_engine 配置（与上面的引擎脚本同源，均取 mpv_PlayKit main）
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/main/portable_config/script-opts/thumb_engine.conf" -OutFile "$optsPath\thumb_engine.conf"
