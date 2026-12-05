@@ -58,15 +58,38 @@ jobs:
           7z x "mpv-config.zip" -o"mpv-portable" -aoa
           $confPath = "mpv-portable\portable_config\mpv.conf"
           (Get-Content $confPath) -replace 'geometry=.*', 'geometry=1600x900' | Set-Content $confPath
-          
+
+      - name: Replace thumbnail engine with thumb_engine (mpv_PlayKit main)
+        shell: pwsh
+        run: |
           $scriptsPath = "mpv-portable\portable_config\scripts"
-          mkdir "$scriptsPath\.ignore","$scriptsPath\thumb_engine" -Force | Out-Null
+          $optsPath = "mpv-portable\portable_config\script-opts"
+          New-Item -ItemType Directory -Path "$scriptsPath\.ignore", $optsPath -Force | Out-Null
+
+          # 1) 停用默认缩略图引擎 thumbfast（原版移至 .ignore）
           Move-Item "$scriptsPath\thumbfast.lua" "$scriptsPath\.ignore\" -Force -EA SilentlyContinue
-          git clone --depth 1 https://github.com/Hoshirio525/My-mpv.git
-          Copy-Item "My-mpv\portable_config\scripts\thumbfast.lua" "$scriptsPath" -Force
-          Copy-Item "My-mpv\portable_config\script-opts\thumb_engine.conf" "mpv-portable\portable_config\script-opts" -Force
-          Copy-Item "My-mpv\portable_config\scripts\thumb_engine\*" -Destination "mpv-portable\portable_config\scripts\thumb_engine\" -Force -Recurse
-          Remove-Item "My-mpv" -Recurse -Force
+
+          # 2) 安装桥接层：脚本名必须为 thumbfast，uosc/ModernZ 通过它转发到 thumb_engine
+          #    （本仓库 .github/thumbfast.lua，按官方 thumb_engine 文档实现）
+          Copy-Item ".github\thumbfast.lua" "$scriptsPath\thumbfast.lua" -Force
+
+          # 3) thumb_engine 配置
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Hoshirio525/My-mpv/main/portable_config/script-opts/thumb_engine.conf" -OutFile "$optsPath\thumb_engine.conf"
+
+          # 4) 替换 thumb_engine 脚本为 mpv_PlayKit main 最新版
+          $files = Invoke-RestMethod -Uri "https://api.github.com/repos/hooke007/mpv_PlayKit/contents/portable_config/scripts/thumb_engine?ref=main"
+          $dest = "$scriptsPath\thumb_engine"
+          Remove-Item $dest -Recurse -Force -EA SilentlyContinue
+          New-Item -ItemType Directory -Path $dest -Force | Out-Null
+          foreach ($f in $files | Where-Object { $_.type -eq "file" -and $_.name -like "*.lua" }) {
+            Write-Output "Downloading: thumb_engine/$($f.name)"
+            Invoke-WebRequest -Uri $f.download_url -OutFile (Join-Path $dest $f.name)
+          }
+
+          $count = (Get-ChildItem $dest -Filter "*.lua").Count
+          if ($count -eq 0) { throw "thumb_engine download failed" }
+          if (-not (Test-Path "$scriptsPath\thumbfast.lua")) { throw "thumbfast bridge missing" }
+          Write-Output "Thumbnail engine: thumb_engine ($count files), default thumbfast disabled"
 
       - name: Download & replace ModernZ (latest)
         shell: pwsh
