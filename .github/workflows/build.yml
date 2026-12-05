@@ -118,8 +118,9 @@ jobs:
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/main/portable_config/script-opts/thumb_engine.conf" -OutFile "$optsPath\thumb_engine.conf" -MaximumRetryCount 3 -RetryIntervalSec 5
 
           # 4) 替换 thumb_engine 脚本为 mpv_PlayKit main 最新版
-          $files = @(Invoke-RestMethod -Uri "https://api.github.com/repos/hooke007/mpv_PlayKit/contents/portable_config/scripts/thumb_engine?ref=main" -Headers $headers |
-            Where-Object { $_.type -eq "file" -and $_.name -like "*.lua" })
+          #    Invoke-RestMethod 会把 JSON 数组当成单个对象输出，先存入变量再管道过滤
+          $listing = Invoke-RestMethod -Uri "https://api.github.com/repos/hooke007/mpv_PlayKit/contents/portable_config/scripts/thumb_engine?ref=main" -Headers $headers
+          $files = @($listing | Where-Object { $_.type -eq "file" -and $_.name -like "*.lua" })
           if ($files.Count -eq 0) { throw "thumb_engine file list is empty" }
 
           $dest = "$scriptsPath\thumb_engine"
