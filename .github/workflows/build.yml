@@ -13,88 +13,133 @@ on:
 
 permissions:
   contents: write
+  actions: write   # 清理旧 workflow run 需要
+
+# 串行执行，避免两次构建同时写同一个日期 Release
+concurrency:
+  group: build-portable-mpv
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # 带认证调用 GitHub API，避免共享出口 IP 触发 60 次/小时限流
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout config
         uses: actions/checkout@v4
-          
-      - name: Download mpv (dyphire/mpv-winbuild)
+
+      - name: Download & extract mpv + FFmpeg (zhongfly/mpv-winbuild)
         shell: pwsh
         run: |
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest"
-          $asset = $release.assets | Where-Object { $_.name -like "mpv-x86_64-*.7z" -and $_.name -notlike "*-v3-*" -and $_.name -notlike "mpv-dev-*" } | Select-Object -First 1
-          Write-Output "Downloading mpv: $($asset.name)"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "mpv.7z"
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'   # 关闭进度条，下载明显更快
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+
+          # 只请求一次 latest，保证 mpv 与 ffmpeg 来自同一个 release
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest" -Headers $headers
+          $mpv = $release.assets | Where-Object {
+            $_.name -like "mpv-x86_64-*.7z" -and $_.name -notlike "*-v3-*" -and $_.name -notlike "mpv-dev-*"
+          } | Select-Object -First 1
+          $ffmpeg = $release.assets | Where-Object {
+            $_.name -like "ffmpeg-x86_64-*.7z" -and $_.name -notlike "*-v3-*"
+          } | Select-Object -First 1
+          if (-not $mpv) { throw "mpv asset not found in $($release.tag_name)" }
+          if (-not $ffmpeg) { throw "ffmpeg asset not found in $($release.tag_name)" }
+
+          Write-Output "Downloading mpv: $($mpv.name)"
+          Invoke-WebRequest -Uri $mpv.browser_download_url -OutFile "mpv.7z" -MaximumRetryCount 3 -RetryIntervalSec 5
+          Write-Output "Downloading ffmpeg: $($ffmpeg.name)"
+          Invoke-WebRequest -Uri $ffmpeg.browser_download_url -OutFile "ffmpeg.7z" -MaximumRetryCount 3 -RetryIntervalSec 5
+
           New-Item -ItemType Directory -Path "mpv-portable" -Force | Out-Null
           7z x "mpv.7z" -o"mpv-portable" -aoa
-
-      - name: Download FFmpeg (from same release)
-        shell: pwsh
-        run: |
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest"
-          $asset = $release.assets | Where-Object { $_.name -like "ffmpeg-x86_64-*.7z" -and $_.name -notlike "*-v3-*" } | Select-Object -First 1
-          Write-Output "Downloading ffmpeg: $($asset.name)"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "ffmpeg.7z"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract mpv.7z" }
           7z x "ffmpeg.7z" -o"mpv-portable" -aoa
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract ffmpeg.7z" }
 
       - name: Download yt-dlp
         shell: pwsh
         run: |
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" -Headers $headers
           $asset = $release.assets | Where-Object { $_.name -eq "yt-dlp.exe" } | Select-Object -First 1
+          if (-not $asset) { throw "yt-dlp.exe not found in $($release.tag_name)" }
           Write-Output "Downloading yt-dlp: $($asset.name)"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "mpv-portable\yt-dlp.exe"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "mpv-portable\yt-dlp.exe" -MaximumRetryCount 3 -RetryIntervalSec 5
 
       - name: Assemble portable_config
         shell: pwsh
         run: |
-          $customRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/JiayuYangX/mpv-custom/releases/latest"
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $customRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/JiayuYangX/mpv-custom/releases/latest" -Headers $headers
           $configAsset = $customRelease.assets | Where-Object { $_.name -like "mpv-custom*.zip" } | Select-Object -First 1
+          if (-not $configAsset) { throw "config zip not found in $($customRelease.tag_name)" }
           Write-Output "Downloading config: $($configAsset.name)"
-          Invoke-WebRequest -Uri $configAsset.browser_download_url -OutFile "mpv-config.zip"
+          Invoke-WebRequest -Uri $configAsset.browser_download_url -OutFile "mpv-config.zip" -MaximumRetryCount 3 -RetryIntervalSec 5
           7z x "mpv-config.zip" -o"mpv-portable" -aoa
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract mpv-config.zip" }
+
           $confPath = "mpv-portable\portable_config\mpv.conf"
-          (Get-Content $confPath) -replace 'geometry=.*', 'geometry=1600x900' | Set-Content $confPath
+          if (-not (Test-Path $confPath)) { throw "portable_config\mpv.conf not found" }
+          # 个人自定义设置：强制窗口尺寸为 1600x900（勿删；源配置为 1792x1008）
+          $conf = Get-Content -LiteralPath $confPath -Encoding utf8
+          if ($conf -match '^\s*geometry\s*=') {
+            $conf = $conf -replace '^\s*geometry\s*=.*', 'geometry=1600x900'
+          } else {
+            $conf += 'geometry=1600x900'
+          }
+          Set-Content -LiteralPath $confPath -Value $conf -Encoding utf8
 
       - name: Replace thumbnail engine with thumb_engine (mpv_PlayKit main)
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
           $scriptsPath = "mpv-portable\portable_config\scripts"
           $optsPath = "mpv-portable\portable_config\script-opts"
           New-Item -ItemType Directory -Path "$scriptsPath\.ignore", $optsPath -Force | Out-Null
 
           # 1) 停用默认缩略图引擎 thumbfast（原版移至 .ignore）
-          Move-Item "$scriptsPath\thumbfast.lua" "$scriptsPath\.ignore\" -Force -EA SilentlyContinue
+          Move-Item "$scriptsPath\thumbfast.lua" "$scriptsPath\.ignore\" -Force -ErrorAction SilentlyContinue
 
           # 2) 安装桥接层：脚本名必须为 thumbfast，uosc/ModernZ 通过它转发到 thumb_engine
           #    （本仓库根目录 thumbfast.lua，按官方 thumb_engine 文档实现）
           Copy-Item "thumbfast.lua" "$scriptsPath\thumbfast.lua" -Force
 
           # 3) thumb_engine 配置（与上面的引擎脚本同源，均取 mpv_PlayKit main）
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/main/portable_config/script-opts/thumb_engine.conf" -OutFile "$optsPath\thumb_engine.conf"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/main/portable_config/script-opts/thumb_engine.conf" -OutFile "$optsPath\thumb_engine.conf" -MaximumRetryCount 3 -RetryIntervalSec 5
 
           # 4) 替换 thumb_engine 脚本为 mpv_PlayKit main 最新版
-          $files = Invoke-RestMethod -Uri "https://api.github.com/repos/hooke007/mpv_PlayKit/contents/portable_config/scripts/thumb_engine?ref=main"
+          $files = @(Invoke-RestMethod -Uri "https://api.github.com/repos/hooke007/mpv_PlayKit/contents/portable_config/scripts/thumb_engine?ref=main" -Headers $headers |
+            Where-Object { $_.type -eq "file" -and $_.name -like "*.lua" })
+          if ($files.Count -eq 0) { throw "thumb_engine file list is empty" }
+
           $dest = "$scriptsPath\thumb_engine"
-          Remove-Item $dest -Recurse -Force -EA SilentlyContinue
+          Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Path $dest -Force | Out-Null
-          foreach ($f in $files | Where-Object { $_.type -eq "file" -and $_.name -like "*.lua" }) {
+          foreach ($f in $files) {
             Write-Output "Downloading: thumb_engine/$($f.name)"
-            Invoke-WebRequest -Uri $f.download_url -OutFile (Join-Path $dest $f.name)
+            Invoke-WebRequest -Uri $f.download_url -OutFile (Join-Path $dest $f.name) -MaximumRetryCount 3 -RetryIntervalSec 5
           }
 
-          $count = (Get-ChildItem $dest -Filter "*.lua").Count
-          if ($count -eq 0) { throw "thumb_engine download failed" }
           if (-not (Test-Path "$scriptsPath\thumbfast.lua")) { throw "thumbfast bridge missing" }
-          Write-Output "Thumbnail engine: thumb_engine ($count files), default thumbfast disabled"
+          Write-Output "Thumbnail engine: thumb_engine ($($files.Count) files), default thumbfast disabled"
 
       - name: Download & replace ModernZ (latest)
         shell: pwsh
         run: |
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/Samillion/ModernZ/releases/latest"
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/Samillion/ModernZ/releases/latest" -Headers $headers
           Write-Output "ModernZ latest: $($release.tag_name)"
           $lua = $release.assets | Where-Object { $_.name -eq "modernz.lua" } | Select-Object -First 1
           $font = $release.assets | Where-Object { $_.name -eq "modernz-icons.ttf" } | Select-Object -First 1
@@ -104,56 +149,67 @@ jobs:
           $fontsPath = "mpv-portable\portable_config\fonts"
           New-Item -ItemType Directory -Path $scriptsPath, $fontsPath -Force | Out-Null
 
-          Invoke-WebRequest -Uri $lua.browser_download_url -OutFile "$scriptsPath\modernz.lua"
+          Invoke-WebRequest -Uri $lua.browser_download_url -OutFile "$scriptsPath\modernz.lua" -MaximumRetryCount 3 -RetryIntervalSec 5
           if ($font) {
             Write-Output "Downloading: $($font.name)"
-            Invoke-WebRequest -Uri $font.browser_download_url -OutFile "$fontsPath\modernz-icons.ttf"
+            Invoke-WebRequest -Uri $font.browser_download_url -OutFile "$fontsPath\modernz-icons.ttf" -MaximumRetryCount 3 -RetryIntervalSec 5
           }
           Write-Output "ModernZ installed: scripts\modernz.lua (+ fonts\modernz-icons.ttf)"
 
       - name: Create zip archive
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $timestamp = Get-Date -Format "yyyyMMdd"
-          Compress-Archive -Path "mpv-portable\*" -DestinationPath "mpv-config-bundle-$timestamp.zip"
-          echo "TIMESTAMP=$timestamp" >> $env:GITHUB_ENV
+          Compress-Archive -Path "mpv-portable\*" -DestinationPath "mpv-config-bundle-$timestamp.zip" -Force
+          Add-Content -Path $env:GITHUB_ENV -Value "TIMESTAMP=$timestamp"
 
       - name: Download mpv_PlayKit vsNV
         if: ${{ inputs.vsNV }}
         shell: pwsh
         run: |
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/hooke007/mpv_PlayKit/releases/latest"
-          $assets = $release.assets | Where-Object { $_.name -like "*vsNV*" }
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/hooke007/mpv_PlayKit/releases/latest" -Headers $headers
+          # 仅匹配 vsNV 的 .7z / .7z.001 分卷，避免误下载同名的校验文件
+          $assets = @($release.assets | Where-Object {
+            $_.name -like "*vsNV*" -and ($_.name -like "*.7z" -or $_.name -match '\.7z\.\d{3}$')
+          })
+          if ($assets.Count -eq 0) { throw "vsNV package not found in $($release.tag_name)" }
           foreach ($asset in $assets) {
             Write-Output "Downloading: $($asset.name)"
-            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $asset.name
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $asset.name -MaximumRetryCount 3 -RetryIntervalSec 5
           }
           $firstFile = ($assets | Sort-Object -Property name)[0].name
-          7z x $firstFile -aoa
-          
+          7z x "$firstFile" -aoa
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract $firstFile" }
+
           $folder = Get-ChildItem -Directory -Filter "*lazy*" | Select-Object -First 1
+          if (-not $folder) { throw "vsNV extracted folder not found" }
           Copy-Item -Path "$($folder.FullName)\*" -Destination "mpv-portable\" -Recurse -Force
+          Write-Output "vsNV applied from $($folder.Name)"
 
       - name: Create vsNV zip archive
         if: ${{ inputs.vsNV }}
         shell: pwsh
         run: |
-          $timestamp = Get-Date -Format "yyyyMMdd"
+          $ErrorActionPreference = 'Stop'
+          $timestamp = $env:TIMESTAMP
+          if (-not $timestamp) { $timestamp = Get-Date -Format "yyyyMMdd" }
           7z a -mx=5 -v1536m "mpv-config-bundle-vsNV-$timestamp.7z" "mpv-portable\*"
-          echo "TIMESTAMP=$timestamp" >> $env:GITHUB_ENV
-          
+          if ($LASTEXITCODE -ne 0) { throw "Failed to create vsNV archive" }
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
-        env:
-          TIMESTAMP: ${{ env.TIMESTAMP }}
         with:
           tag_name: ${{ env.TIMESTAMP }}
           files: mpv-config-bundle-*
           generate_release_notes: true
           fail_on_unmatched_files: true
-          
+
       - name: Delete workflow runs
-        uses: Mattraks/delete-workflow-runs@main
+        uses: Mattraks/delete-workflow-runs@v2.1.0
         with:
           retain_days: 0
           keep_minimum_runs: 1
