@@ -73,8 +73,8 @@ jobs:
           #    （本仓库 .github/thumbfast.lua，按官方 thumb_engine 文档实现）
           Copy-Item ".github\thumbfast.lua" "$scriptsPath\thumbfast.lua" -Force
 
-          # 3) thumb_engine 配置
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Hoshirio525/My-mpv/main/portable_config/script-opts/thumb_engine.conf" -OutFile "$optsPath\thumb_engine.conf"
+          # 3) thumb_engine 配置（与上面的引擎脚本同源，均取 mpv_PlayKit main）
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/hooke007/mpv_PlayKit/main/portable_config/script-opts/thumb_engine.conf" -OutFile "$optsPath\thumb_engine.conf"
 
           # 4) 替换 thumb_engine 脚本为 mpv_PlayKit main 最新版
           $files = Invoke-RestMethod -Uri "https://api.github.com/repos/hooke007/mpv_PlayKit/contents/portable_config/scripts/thumb_engine?ref=main"
