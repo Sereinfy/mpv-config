@@ -62,14 +62,7 @@ jobs:
           Copy-Item "My-mpv\portable_config\script-opts\thumb_engine.conf" "mpv-portable\portable_config\script-opts" -Force
           Copy-Item "My-mpv\portable_config\scripts\thumb_engine\*" -Destination "mpv-portable\portable_config\scripts\thumb_engine\" -Force -Recurse
           Remove-Item "My-mpv" -Recurse -Force
-          
-      - name: Sync bat files from MpvCustomz
-        shell: pwsh
-        run: |
-          git clone --depth 1 https://github.com/yudong2ao/MpvCustomz.git
-          Copy-Item -Path "MpvCustomz\mpv-*.bat" -Destination "mpv-portable" -Force -Recurse
-          Remove-Item "MpvCustomz" -Recurse -Force
-          
+
       - name: Create zip archive
         shell: pwsh
         run: |
