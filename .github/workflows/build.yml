@@ -2,6 +2,11 @@ name: Build Portable mpv
 
 on:
   workflow_dispatch:
+    inputs:
+      vsNV:
+        description: 'Download mpv_PlayKit vsNV (打包 vsNV 版本)'
+        type: boolean
+        default: false
   push:
     tags:
       - 'v*'
@@ -71,6 +76,7 @@ jobs:
           echo "TIMESTAMP=$timestamp" >> $env:GITHUB_ENV
 
       - name: Download mpv_PlayKit vsNV
+        if: ${{ inputs.vsNV }}
         shell: pwsh
         run: |
           $release = Invoke-RestMethod -Uri "https://api.github.com/repos/hooke007/mpv_PlayKit/releases/latest"
@@ -86,6 +92,7 @@ jobs:
           Copy-Item -Path "$($folder.FullName)\*" -Destination "mpv-portable\" -Recurse -Force
 
       - name: Create vsNV zip archive
+        if: ${{ inputs.vsNV }}
         shell: pwsh
         run: |
           $timestamp = Get-Date -Format "yyyyMMdd"
