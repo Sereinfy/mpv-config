@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       vsNV:
-        description: 'Download mpv_PlayKit vsNV (打包 vsNV 版本)'
+        description: 'Download mpv_PlayKit vsNV'
         type: boolean
         default: false
   push:
