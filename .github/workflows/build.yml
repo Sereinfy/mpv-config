@@ -161,7 +161,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $timestamp = Get-Date -Format "yyyyMMdd"
+          # Release 按北京时间（UTC+8）命名，避免 Runner 使用 UTC 导致刚过零点仍生成前一天的 tag
+          $timestamp = [DateTime]::UtcNow.AddHours(8).ToString("yyyyMMdd")
           Compress-Archive -Path "mpv-portable\*" -DestinationPath "mpv-config-bundle-$timestamp.zip" -Force
           Add-Content -Path $env:GITHUB_ENV -Value "TIMESTAMP=$timestamp"
 
@@ -197,7 +198,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $timestamp = $env:TIMESTAMP
-          if (-not $timestamp) { $timestamp = Get-Date -Format "yyyyMMdd" }
+          if (-not $timestamp) { $timestamp = [DateTime]::UtcNow.AddHours(8).ToString("yyyyMMdd") }
           7z a -mx=5 -v1536m "mpv-config-bundle-vsNV-$timestamp.7z" "mpv-portable\*"
           if ($LASTEXITCODE -ne 0) { throw "Failed to create vsNV archive" }
 
